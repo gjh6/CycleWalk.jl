@@ -1,5 +1,6 @@
 [deps]
 ArgMacros = "dbc42088-9de8-42a0-8ec8-2cd114e1ea3e"
+AtlasIO = "d44f5655-1c95-40b4-8e53-9bdb5084f5d6"
 CycleWalk = "ac9cec89-1413-42d8-a7d6-c246d938c565"
 RandomNumbers = "e6cf234a-135c-5ec9-84dd-332b85af5143"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"

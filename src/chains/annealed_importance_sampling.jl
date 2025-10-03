@@ -6,12 +6,10 @@ function track_weight_and_modify_measure!(
     measure::Measure,
     modify_measure!::Function
 )
-    # println("weight before", weight.value)
     e1 = get_energy(partition, measure)
     modify_measure!(measure, cur_step, total_steps)
     e2 = get_energy(partition, measure)
     weight.value += e2-e1
-    # println("weiweight.value)
     @show weight.value, cur_step, total_steps, values(measure.weights), e1, e2
 end
 
@@ -48,6 +46,5 @@ function run_annealed_importance_sampling!(
                                               log_weight, measure, 
                                               modify_measure!),
                                  weight=log_weight)
-        # break
     end
 end
