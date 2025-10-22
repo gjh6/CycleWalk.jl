@@ -5,7 +5,7 @@ function run_metropolis_hastings!(
     measure::Measure,
     steps::Union{Int,Tuple{Int,Int}},
     rng::AbstractRNG;
-    writer::Union{Writer, Nothing}=nothing,
+    writer::Union{Writer, Async_Writer, Nothing}=nothing,
     output_freq::Int=250,
     run_diagnostics::RunDiagnostics=RunDiagnostics(),
     prestepf::Function=(x...)->nothing,
@@ -23,15 +23,16 @@ function run_metropolis_hastings!(
         output(partition, measure, initial_step, 1, writer)
     end
 
+    weight = 0.0
+
     for step = initial_step:final_step
         prestepf(step, prestepargs...)
         proposal!, proposal_index = get_random_proposal(proposal, rng)
         proposal_diagnostics = get_proposal_diagnostics(run_diagnostics, 
                                                         proposal!)
         p, update = proposal!(partition, rng, diagnostics=proposal_diagnostics)
+        weight += 1.0
         if p == 0
-            output(partition, measure, step, output_freq, writer, 
-                   run_diagnostics; weight=weight)
             continue
         end
 
@@ -40,9 +41,12 @@ function run_metropolis_hastings!(
 
         if rand(rng) < p
             update_partition!(partition, update)
+            output(partition, measure, step, output_freq, writer, 
+                   run_diagnostics; weight=weight)
+            weight=0.0
+            @show "output", step
         end
-        output(partition, measure, step, output_freq, writer, 
-               run_diagnostics; weight=weight)
+        
     end
 end
 

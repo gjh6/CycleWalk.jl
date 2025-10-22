@@ -3,8 +3,9 @@
 
 ## Activate the CycleWalk environment  and load necessary packages
 import Pkg
-Pkg.activate(".")
-Pkg.instantiate()
+# Pkg.activate(".")
+# Pkg.instantiate()
+push!(LOAD_PATH, "..")
 
 using RandomNumbers
 using CycleWalk
@@ -12,7 +13,7 @@ using CycleWalk
 
 twocycle_frac = 0.1
 gamma = 1.0 # 0 is spanning forest measure, 1 is partition
-iso_weight = 0.3 # weight on the sum of isoperimetric ratios; i.e. Polsby-Popper
+iso_weight = 0 #0.3 # weight on the sum of isoperimetric ratios; i.e. Polsby-Popper
 
 @assert 0 ≤ twocycle_frac ≤ 1
 
@@ -21,7 +22,7 @@ rng = PCG.PCGStateOneseq(UInt64, 4541901234)
 pop_dev = 0.02 # population deviation (fraction from ideal)
 cycle_walk_steps = 10^2
 steps = Int(cycle_walk_steps/twocycle_frac)
-outfreq = Int(1000/twocycle_frac)
+# outfreq = Int(1000/twocycle_frac)
 
 ## build graph
 pctGraphPath = joinpath("data","ct","CT_pct20.json")
@@ -55,7 +56,7 @@ push_energy!(measure, get_isoperimetric_score, iso_weight) # add isoperimetric s
 atlasName = "cycleWalk_2cyclefrac_"*string(twocycle_frac)
 atlasName *= "_gamma"*string(gamma)
 atlasName *= "_iso"*string(iso_weight)
-atlasName *= ".jsonl.gz" # or just ".jsonl" for an uncompressed output
+atlasName *= ".jsonl" # or just ".jsonl" for an uncompressed output
 output_file_path = joinpath("output","ct", atlasName) # add output directory to path
 
 ## establish writer to which the output will be written
@@ -76,7 +77,7 @@ push_writer!(writer, get_isoperimetric_scores) # add isoperimetric scores to wri
 ## run MCMC sampler
 println("running mcmc; outputting here: "* output_file_path)
 run_metropolis_hastings!(partition, proposal, measure, steps, rng,
-                         writer=writer, output_freq=outfreq
+                         writer=writer
                         #, run_diagnostics = run_diagnostics  ## Uncoment this line to run diagnostics
 )
 close_writer(writer) # close atlas

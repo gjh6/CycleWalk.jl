@@ -1,14 +1,30 @@
+using Base.Threads
 
 AtlasParam=Dict{String, Any}
 MapParam=Dict{String, Any}
 
-mutable struct Writer
+abstract type AbstractWriter end
+
+mutable struct Writer <: AbstractWriter
     atlas::Atlas{AtlasParam}
     map_param::MapParam
     map_output_data::Dict{String, Function}
     output_districting::Bool
     node_map::Dict{Tuple{Vararg{String}}, Int}
     node_field::String
+    weight_type::DataType
+end
+
+mutable struct Async_Writer <: AbstractWriter
+    writer::Writer
+    mapChannel::Channel
+    listenerTask::Task
+end
+
+mutable struct Async_Batch_Writer <: AbstractWriter
+    writer::Writer
+    mapChannel::Channel
+    listenerTask::Task
 end
 
 function Writer(
@@ -20,7 +36,8 @@ function Writer(
     description::String="",
     time_stamp=string(Dates.now()),
     io_mode::String="w",
-    additional_parameters::Dict{String, Any}=Dict{String,Any}()
+    additional_parameters::Dict{String, Any}=Dict{String,Any}(),
+    weight_type::DataType=Int64
     # proposal_diagnostics::Dict=Dict()
 )
     graph = partition.graph
@@ -56,17 +73,114 @@ function Writer(
         mkpath(dir)
     end
 
-    atlasHeader = AtlasHeader(description, time_stamp, AtlasParam, MapParam)
+    atlasHeader = AtlasHeader(description, time_stamp, AtlasParam, MapParam)#weightType=weight_type)
     io = smartOpen(output_file_path, io_mode)
     newAtlas(io, atlasHeader, atlasParam)
 
-    atlas = Atlas{AtlasParam}(io, description, time_stamp, atlasParam, MapParam)
+    atlas = Atlas{AtlasParam}(io, description, time_stamp, atlasParam, MapParam)#,weight_type)
     map_output_data = Dict{String, Function}()
 
     node_map = get_node_map(partition.node_col, partition)
 
     return Writer(atlas, MapParam(), map_output_data, output_districting, 
-                  node_map, partition.node_col)#, proposal_diagnostics)
+                  node_map, partition.node_col,weight_type)#, proposal_diagnostics)
+end
+
+
+
+
+function asyncListener(writer::Writer, mapChannel::Channel)
+    
+    for map in mapChannel
+        try
+            addMap(writer.atlas.io, map)
+        catch e
+            @show writer.map_param
+            println("Could not add map to atlas:", e)
+            @assert false
+        end
+    end
+
+end
+
+function asyncBatchListener(writer::Writer, mapChannel::Channel)
+    println("Starting batch listener")
+    for (ii,mapArray) in mapChannel
+        println("Received batch of size ", length(mapArray)," for batch ", ii )
+        #@show mapArray
+        print("I am here fetching")
+        fetch.(mapArray)
+        for map in mapArray
+            println("Adding map to atlas")
+            try
+                addMap(writer.atlas.io, map)
+            catch e
+                @show writer.map_param
+                println("Could not add map to atlas:", e)
+                @assert false
+            end
+        end
+    end
+
+end
+
+function wait(aw::Async_Writer)
+    wait(aw.listenerTask)
+end
+
+function wait(aw::Async_Batch_Writer)
+    wait(aw.listenerTask)
+end
+
+
+function Async_Writer(
+    measure::Measure,
+    constraints::Dict{Type{T} where T<:AbstractConstraint, AbstractConstraint},
+    partition::LinkCutPartition,
+    output_file_path::String;
+    output_districting=true,
+    description::String="",
+    time_stamp=string(Dates.now()),
+    io_mode::String="w",
+    additional_parameters::Dict{String, Any}=Dict{String,Any}(),
+    weight_type::DataType=Int64
+    )
+    writer=Writer(measure, constraints, partition, output_file_path;output_districting=output_districting,
+                    description=description,time_stamp=time_stamp,
+                    io_mode=io_mode,additional_parameters=additional_parameters,weight_type=weight_type)
+    mapChannel = Channel(Threads.nthreads()) # buffer size of Int max
+    listenerTask = @async begin
+        @spawn asyncListener(writer, mapChannel)
+    end
+    return Async_Writer(writer, mapChannel, listenerTask)
+
+end
+
+function Async_Batch_Writer(
+    measure::Measure,
+    constraints::Dict{Type{T} where T<:AbstractConstraint, AbstractConstraint},
+    partition::LinkCutPartition,
+    output_file_path::String;
+    output_districting=true,
+    description::String="",
+    time_stamp=string(Dates.now()),
+    io_mode::String="w",
+    additional_parameters::Dict{String, Any}=Dict{String,Any}(),
+    weight_type::DataType=Int64
+    )
+    writer=Writer(measure, constraints, partition, output_file_path;output_districting=output_districting,
+                    description=description,time_stamp=time_stamp,
+                    io_mode=io_mode,additional_parameters=additional_parameters,weight_type=weight_type)
+    mapChannel = Channel(4) # buffer size of Int max
+    listenerTask = @async begin
+        @spawn asyncBatchListener(writer, mapChannel)
+    end
+    return Async_Batch_Writer(writer, mapChannel, listenerTask)
+
+end
+
+function wait(writer::Writer)
+    return
 end
 
 function push_writer!(
@@ -82,6 +196,18 @@ end
 
 function close_writer(writer::Writer)
     close(writer.atlas.io)
+end
+
+function close_writer(aw::Async_Writer)
+    close(aw.mapChannel)
+    Base.wait(aw.listenerTask)
+    close_writer(aw.writer)
+end
+
+function close_writer(aw::Async_Batch_Writer)
+    close(aw.mapChannel)
+    Base.wait(aw.listenerTask)
+    close_writer(aw.writer)
 end
 
 function get_node_map(
@@ -101,6 +227,23 @@ function get_node_map(
     return node_map
 end
 
+push_writer!(writer::Async_Writer,
+    get_data::Function; 
+    desc::Union{String, Nothing}=nothing
+) = push_writer!(writer.writer, get_data; desc=desc);
+
+push_writer!(writer::Async_Batch_Writer,
+    get_data::Function; 
+    desc::Union{String, Nothing}=nothing
+) = push_writer!(writer.writer, get_data; desc=desc);
+
+
+function get_node_map!(
+    writer::Async_Writer, 
+    partition::LinkCutPartition
+)
+    return get_node_map(writer.writer.node_field, partition, writer.writer.node_map)
+end
 
 function get_node_map!(
     writer::Writer, 
@@ -110,24 +253,14 @@ function get_node_map!(
 end
 
 """"""
-function output(
+function prepare_output_map_and_writer!(
+    writer::Writer,
     partition::LinkCutPartition,
-    measure::Measure,
     step::Int,
-    output_freq::Int,
-    writer::Union{Writer, Nothing},
-    run_diagnostics::RunDiagnostics=RunDiagnostics();
-    weight::Union{MutableFloat, Float64}=1.0,
-    count::Int=0
-)
-    if writer == nothing || mod(step, output_freq) != 0
-        return
-    end
-    if typeof(weight) == MutableFloat
-        weight = weight.value
-    end
-    @show weight
-    
+    run_diagnostics::RunDiagnostics,
+    weight::Union{MutableFloat, Float64},   # This looks like it only writes Floats now.
+    count::Int
+ )::Map
     for (desc, f) in writer.map_output_data
         writer.map_param[desc] = f(partition)
     end
@@ -140,16 +273,45 @@ function output(
 
     # @show writer.map_param
 ########## get_map() or something
+    @show writer.output_districting
     if !writer.output_districting
         d = Dict{Tuple{Vararg{String}}, Int}()
         map = Map{MapParam}("step"*string(step-count), d, weight, 
                             writer.map_param)
     else
+        @show "here"
         map = Map{MapParam}("step"*string(step-count), 
                             get_node_map!(writer, partition), 
                             weight, writer.map_param)
     end
+    # d = Dict{Tuple{Vararg{String}}, Int}()
+    # map = Map{MapParam,Float64}("step"*string(0), d, 1, Dict{String,Any})
+    return map
+end
 ##########
+
+""""""
+function output(
+    partition::LinkCutPartition,
+    measure::Measure,
+    step::Int,
+    output_freq::Int,
+    writer::Union{Writer, Nothing},
+    run_diagnostics::RunDiagnostics=RunDiagnostics();
+    weight::Union{MutableFloat, Float64}=1.0,   # This looks like it only writes Floats now.
+    count::Int=0
+)
+    if writer == nothing # || mod(step, output_freq) != 0
+        return
+    end
+    if typeof(weight) == MutableFloat
+        weight = weight.value
+    end
+    ##
+    map=prepare_output_map_and_writer!(writer, partition, step,
+            run_diagnostics,weight,count)
+    ##
+    @show map
 
     try
         addMap(writer.atlas.io, map)
@@ -161,4 +323,50 @@ function output(
         @assert false
     end
     reset_diagnostics!(run_diagnostics)
+end
+
+#####
+
+""""""
+function output(
+    partition::LinkCutPartition,
+    measure::Measure,
+    step::Int,
+    output_freq::Int,
+    async_writer::Async_Writer,
+    run_diagnostics::RunDiagnostics=RunDiagnostics();
+    weight::Union{MutableFloat, Float64}=1.0,   # This looks like it only writes Floats now.
+    count::Int=0
+)
+
+    if typeof(weight) == MutableFloat
+        weight = weight.value
+    end
+        ##
+    map=prepare_output_map_and_writer!(async_writer.writer,partition, step,
+            run_diagnostics,weight,count)
+
+    put!(async_writer.mapChannel, map)
+end
+
+""""""
+function return_map(
+    partition::LinkCutPartition,
+    measure::Measure,
+    step::Int,
+    output_freq::Int,
+    async_writer::Async_Writer,
+    run_diagnostics::RunDiagnostics=RunDiagnostics();
+    weight::Union{MutableFloat, Float64}=1.0,   # This looks like it only writes Floats now.
+    count::Int=0
+)
+
+    if typeof(weight) == MutableFloat
+        weight = weight.value
+    end
+        ##
+    map=prepare_output_map_and_writer!(async_writer.writer,partition, step,
+            run_diagnostics,weight,count)
+
+    return map
 end
