@@ -73,7 +73,8 @@ function Writer(
         mkpath(dir)
     end
 
-    atlasHeader = AtlasHeader(description, time_stamp, AtlasParam, MapParam;weightType=weight_type)
+    atlasHeader = AtlasHeader(description, time_stamp, AtlasParam, MapParam;
+                              weightType=weight_type)
     io = smartOpen(output_file_path, io_mode)
     newAtlas(io, atlasHeader, atlasParam)
 

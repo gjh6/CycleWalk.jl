@@ -4,7 +4,8 @@
 ## Activate the CycleWalk environment  and load necessary packages
 import Pkg
 push!(LOAD_PATH, "..")
-Pkg.activate(".")
+
+# Pkg.activate(".")
 # Pkg.instantiate()
 
 using RandomNumbers
@@ -69,15 +70,12 @@ ad_param["target_gamma"] = target_gamma
 ad_param["target_iso_weight"] = target_iso_weight
 ad_param["base_gamma"] = base_gamma
 ad_param["base_iso_weight"] = base_iso_weight
-writer = Async_Batch_Writer(measure, constraints, partition, output_file_path; 
-                additional_parameters=ad_param, weight_type=Float64)
-#writer = Writer(measure, constraints, partition, output_file_path; 
-#                additional_parameters=ad_param, weight_type=Float64)
+writer = Writer(measure, constraints, partition, output_file_path; 
+               additional_parameters=ad_param, weight_type=Float64)
 
 push_writer!(writer, get_log_spanning_trees) # add spanning trees count to writer
 push_writer!(writer, get_log_spanning_forests) # add spanning forests count to writer
 push_writer!(writer, get_isoperimetric_scores) # add isoperimetric scores to writer
-sleep(1) # give time for writer to initialize   
 ## optional run diagnostics
 # run_diagnostics = RunDiagnostics()
 # push_diagnostic!(run_diagnostics, cycle_walk, AcceptanceRatios(), 
